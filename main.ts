@@ -12,10 +12,14 @@
 import { createInterface } from "node:readline";
 
 const STEP_MS = 900_000; // 15 minutes
-const TOTAL_STEPS = 288; // 3 days of 15-minute candles
+// Final window end close time, 2026-12-14T12:00:00Z (public rule info).
+// Hardcoded, NOT inferred from the first candle: the rules allow each
+// asset to miss up to 5 steps, so if opening steps are missing an
+// inferred end shifts late and the buy lands after the real window end
+// -> zero filled trades -> prize-ineligible.
+const WINDOW_END_T = 1797249600000;
 const BUY_PCT = 20; // minimum size the rules allow; one trade only
 
-let firstT: number | null = null; // close time of step 0, first line seen
 let pendingBuyT: number | null = null; // t of the step that decided a buy
 let holding = false; // a buy has filled
 
@@ -44,9 +48,7 @@ rl.on("line", (line) => {
     return;
   }
 
-  if (firstT === null) firstT = t;
-  const windowEndT = firstT + (TOTAL_STEPS - 1) * STEP_MS;
-  const stepsLeft = (windowEndT - t) / STEP_MS;
+  const stepsLeft = (WINDOW_END_T - t) / STEP_MS;
 
   if (asset !== "ETH") {
     // ETH is always first within a step. Seeing SOL/RAY at the pending

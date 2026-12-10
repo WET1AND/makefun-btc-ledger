@@ -37,11 +37,18 @@ with about a quarter of the variance.
 
 ## Mechanics that keep the one trade real
 
-- **Window inference from `t`, not line count.** The first candle's close
-  time is step 0; the window ends 287 steps later. `stepsLeft` is computed
-  from timestamps, so missing candles (the rules allow each asset to miss
-  up to 5 steps) cannot shift the timing. This works unchanged for the
-  practice and final windows.
+- **Hardcoded window end, not inferred.** The final window end close time
+  (2026-12-14T12:00:00Z) is public rule information and is a constant in
+  the code; `stepsLeft` is computed from each candle's `t` against it.
+  Inferring the end from the first candle seen would be fatal: the rules
+  allow each asset to miss up to 5 steps, so missing opening steps would
+  shift the inferred end late, push the buy decision past the real window
+  end, and leave zero filled trades (prize-ineligible) — simulated at a
+  100% zero-fill rate when the opening 5 steps are missing. A side effect
+  is accepted: on the practice window (Dec 1–4) `stepsLeft` is huge and
+  the bot never trades there; practice grading is feedback only, and final
+  window correctness is what counts. The 0.9992 practice figure above was
+  measured with the same logic pointed at the practice window's end.
 - **Missing-candle retry.** A buy fills at ETH's next candle open; if ETH
   has no candle that step the order is rejected. ETH is always first in a
   step, so seeing SOL/RAY at the fill step without ETH proves the candle
