@@ -1,84 +1,55 @@
-# Strategy: Hold BTC, Trade Rarely
+# Strategy: hold BTC, trade once, late and small
 
-## Philosophy
+## Why not trade actively
 
-The score is final BTC multiplied by (1 − max drawdown), every trade
-costs 0.3%, and the minimum trade size is 20% of holdings. That math
-punishes activity: each round trip starts about 0.6% underwater on the
-traded slice, and any drawdown is charged twice — once in the final
-balance and once in the drawdown factor. So this bot's default state
-is holding BTC, and it only trades when several independent signals
-agree that a short, calm uptrend is already underway. Capital
-preservation first; the goal is to finish near or slightly above
-1 BTC with a near-zero drawdown while more aggressive bots pay fees
-and drawdowns.
+The score is `final BTC * (1 - max drawdown)`, every trade costs 0.3%, and
+the minimum position is 20% of holdings, so one round trip costs about
+0.6% of the traded amount before any market move. We tested the practice
+window hard: 258 signal variants (momentum, breakout, mean reversion,
+order-flow proxies from candle shape, technical-analysis confluences)
+across 7 holding periods — 1,806 combinations, 1,629 after deduplicating
+overlapping episodes. Among combinations with at least 20 independent
+samples, **zero** had positive net expectancy after costs; the best was
+about -0.099% per trade. The strongest-looking raw signals (breakouts)
+were one late-window rally counted many times: after episode dedup they
+rested on 2 episodes. The practice window's upward drift is not
+statistically significant either (t-statistics 1.10–1.74, all below 1.96),
+so there is no basis to assume the final window rises.
 
-## Order-flow proxies (volume is always zero in this feed)
+An earlier version of this bot traded a 6-signal confluence up to 4 round
+trips and scored 0.9868 on the practice window with 8 trades — the fees
+and drawdown ate roughly 1.3 points. Block-bootstrap resampling showed a
+single-trade fallback beating it in 83–93% of paths by 0.6–1.0 points,
+with about a quarter of the variance.
 
-Real order flow needs volume, which this feed does not carry, so the
-bot reconstructs buying/selling pressure from candle shape:
+## The play
 
-- **Close-location value (CLV)** — where the close sits inside the
-  candle's range, from −1 (sellers controlled the candle) to +1
-  (buyers did). This is the classic accumulation/distribution input.
-- **Cumulative delta proxy** — the sum of CLV over the last 8
-  candles. A sum above +1.2 means closes have persistently landed in
-  the upper part of their ranges: net buying pressure, not one lucky
-  candle. The 4-candle sum turning negative helps trigger exits.
-- **Body ratio** — signed body share of the range, (close − open) /
-  (high − low). The bot refuses to buy a candle sellers just slammed
-  shut (body ratio below −0.5), whatever the other signals say.
-- **VWAP proxy** — an EMA20 of typical price (high + low + close) / 3
-  stands in for the volume-weighted average price. Entries require
-  price above it: buying with the flow of value, not against it.
+- Hold BTC for almost the whole window. No position means no drawdown and
+  no fees, which is exactly what the score rewards.
+- In the last four steps, buy 20% ETH (the minimum size, the most liquid
+  of the three assets against BTC) and never sell; the engine
+  force-liquidates at the final close. Exactly one filled trade satisfies
+  the "at least one trade" prize condition at minimum cost: one 0.3% fee
+  on 20% of holdings (0.06% of equity), a few 15-minute candles of market
+  exposure on a fifth of the stack, and negligible drawdown.
+- On the practice window this scored 0.9992 (final 1.0004, max drawdown
+  0.117%, exactly 1 trade).
 
-## Technical-analysis confluence
+## Mechanics that keep the one trade real
 
-An entry needs a confluence score of at least 5 out of 6 (6 out of 6
-for RAY, the most volatile of the three assets), after at least 32
-candles of history for that asset:
-
-1. EMA12 above EMA26 — trend direction is up.
-2. Close above EMA26 — price is above the slow trend, not just
-   crossing it.
-3. RSI14 between 45 and 65 — strength without exhaustion; no chasing
-   overbought moves, no catching falling knives.
-4. 4-candle momentum positive — the last hour agrees with the trend.
-5. 8-candle CLV sum above 1.2 — order flow confirms (see above).
-6. Close above the VWAP proxy **and** ATR14/close below 1.2% —
-   above value, and volatility low enough that a 20% position cannot
-   carve a deep drawdown quickly.
-
-## Risk controls
-
-- **Size**: every buy is the minimum 20% of holdings; sells are 100%
-  of the position. One position at a time across all three assets.
-- **Take-profit** at +0.9% from the entry decision close — bank the
-  move before it can round-trip; that clears the 0.6% round-trip fee
-  drag on the slice with room to spare.
-- **Stop-loss** at −0.6% — the drawdown factor makes deep losses
-  doubly expensive, so losers are cut fast.
-- **Time stop** after 24 candles (6 hours) — a thesis that has not
-  paid by then is not working.
-- **Trend-flip exit** when EMA12 falls below EMA26 and the 4-candle
-  CLV sum is negative — trend and order flow both rolled over.
-- **Cooldown** of 16 candles per asset after any exit, and a hard cap
-  of 4 round trips for the whole window. Fees are a slow bleed; the
-  cap bounds total fee drag to a fraction of a percent.
-- **End of window**: any open position is sold once its asset has
-  seen 282 candles, rather than relying on the forced final sale.
-- **Forced minimal trade**: an entry with no filled trade takes no
-  prize, so if nothing has traded by the time ETH has seen 240
-  candles, the bot buys 20% ETH once and sells it on the next ETH
-  candle — one filled round trip with the smallest possible exposure
-  window, guaranteeing eligibility at minimal cost.
-
-## Score awareness
-
-Everything above follows from score = final BTC × (1 − max
-drawdown). A bot that never trades scores exactly 1 but is
-ineligible; a bot that trades constantly pays 0.3% per trade and
-risks a drawdown that is charged twice. This bot aims for the narrow
-middle: a handful of high-confluence, small, short trades with hard
-exits, keeping the equity curve as flat as possible while still
-giving the final balance a chance to finish above 1.
+- **Window inference from `t`, not line count.** The first candle's close
+  time is step 0; the window ends 287 steps later. `stepsLeft` is computed
+  from timestamps, so missing candles (the rules allow each asset to miss
+  up to 5 steps) cannot shift the timing. This works unchanged for the
+  practice and final windows.
+- **Missing-candle retry.** A buy fills at ETH's next candle open; if ETH
+  has no candle that step the order is rejected. ETH is always first in a
+  step, so seeing SOL/RAY at the fill step without ETH proves the candle
+  is missing and clears the pending order for a retry on a later ETH
+  candle still inside the last four steps. In 600 simulations randomly
+  dropping 5 steps, the zero-filled-trade rate was 0.00%.
+- **No balance math.** A single 20% buy can never exceed the BTC balance.
+- **Deterministic and self-contained.** One file, no randomness, no
+  network, no environment or file reads; exactly one JSON decision per
+  input line (malformed lines answer `hold` to stay in sync), clean exit
+  at EOF. Two runs on the same input produce byte-identical output.
